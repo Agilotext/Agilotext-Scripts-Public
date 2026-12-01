@@ -4,7 +4,7 @@
 
 Les termes sont validés en deux étapes :
 
-1. **Liste word_boost** — lettres Unicode, chiffres, espaces, apostrophe, tiret (max 100 car./terme, 100 termes)
+1. **Liste word_boost** — lettres Unicode, chiffres, espaces, apostrophe, tiret (max 100 car./terme, 300 termes en Business/Entreprise, 40 en Premium)
 2. **Custom spelling (to_word)** — après normalisation : ASCII A-Z, chiffres, apostrophe, tiret uniquement
 
 **Ligatures** (`œ`, `æ`, `ß`, ligatures typographiques Word `ﬁ`/`ﬂ`) doivent être converties en `oe`, `ae`, `ss`, `fi`, `fl` **avant** envoi, sinon status `ON_ERROR`.
