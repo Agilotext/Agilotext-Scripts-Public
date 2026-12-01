@@ -1,5 +1,5 @@
-/* WORD-BOOST v2 – 2026-10-27 • r14.5
-   - Édition et limite lues sur la page : défaut ent / 100, pro / 40
+/* WORD-BOOST v2 - 2026-12-01 • r14.6
+   - Édition et limite lues sur la page : défaut ent/business / 300, pro / 40, autre / 0
    - Messages d’erreur de set/get/rename/delete/défaut traduits, sans code technique ni jeton
    - Si setWordBoost2 répond error_word_boost_not_ready : attendre READY, renvoyer la liste, ne pas afficher un succès faux
    - Au passage READY, ne pas réécrire l’écran avec une liste serveur différente de celle envoyée
@@ -24,7 +24,12 @@
         EDITION = String(window.AGILO_WORDBOOST_EDITION || "ent").toLowerCase(),
         LIMIT = (() => {
           const raw = Number(window.AGILO_WORDBOOST_LIMIT);
-          const fallback = EDITION === "pro" ? 40 : 100;
+          const fallback =
+            EDITION === "ent" || EDITION === "business"
+              ? 300
+              : EDITION === "pro"
+                ? 40
+                : 0;
           return Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : fallback;
         })();
 
@@ -541,14 +546,26 @@
     }
 
     render(list);
+    if (!silent && stats.limit) {
+      toast(
+        LIMIT > 0
+          ? `Limite atteinte (${LIMIT} termes maximum). Les termes au-delà n’ont pas été ajoutés.`
+          : "Votre offre ne permet pas d’ajouter des termes ici.",
+        null,
+        5000
+      );
+    }
     if (!silent && stats.added && stats.corrected.length) {
       const sample = stats.corrected.slice(0, 3).map(x => `« ${x.from} »→« ${x.to} »`).join(", ");
       toast(`Normalisé : ${sample}`, null, 4000);
     } else if (!silent && !stats.added && (stats.invalid || stats.tooShort)) {
+      const hasTooLong = stats.rejected.some(r => r.reason === "trop_long");
       toast(
-        stats.tooShort && !stats.invalid
-          ? "Trop court : 2 caractères minimum."
-          : "Caractère non accepté. Lettres, chiffres, espaces, apostrophes et tirets seulement.",
+        hasTooLong && !stats.tooShort && stats.invalid === stats.rejected.filter(r => r.reason === "trop_long").length
+          ? "Mot trop long : 100 caractères maximum."
+          : stats.tooShort && !stats.invalid
+            ? "Trop court : 2 caractères minimum."
+            : "Caractère non accepté. Lettres, chiffres, espaces, apostrophes et tirets seulement.",
         null,
         4000
       );
@@ -684,6 +701,16 @@
         "⚠️ Votre liste doit contenir au moins un terme avant d’être enregistrée."
       );
       if ($inp) $inp.focus();
+      return;
+    }
+
+    // 2b) Validation : plafond d'offre respecté (l'API ne plafonne pas le nombre d'entrées)
+    if (listSent.length > LIMIT) {
+      toast(
+        `⚠️ Limite atteinte (${LIMIT} termes maximum). Retirez ${listSent.length - LIMIT} terme(s) avant d’enregistrer.`,
+        null,
+        6000
+      );
       return;
     }
 
