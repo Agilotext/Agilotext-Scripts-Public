@@ -255,6 +255,8 @@
   function createFollowController(opts) {
     let armed = true;
     let programmatic = false;
+    let programmaticUntil = 0;
+    const now = opts && typeof opts.now === 'function' ? opts.now : () => Date.now();
     const onChange = opts && typeof opts.onChange === 'function' ? opts.onChange : null;
     function setArmed(next) {
       const v = !!next;
@@ -262,22 +264,143 @@
       armed = v;
       if (onChange) onChange(armed);
     }
+    function isProgrammatic() {
+      return programmatic || (programmaticUntil > 0 && now() < programmaticUntil);
+    }
     return {
       get armed() { return armed; },
-      get programmatic() { return programmatic; },
+      get programmatic() { return isProgrammatic(); },
       arm() { setArmed(true); },
-      disarm() { if (!programmatic) setArmed(false); },
-      beginProgrammatic() { programmatic = true; },
-      endProgrammatic() { programmatic = false; },
+      disarm() { if (!isProgrammatic()) setArmed(false); },
+      disarmUser() {
+        programmatic = false;
+        programmaticUntil = 0;
+        setArmed(false);
+      },
+      beginProgrammatic(ms) {
+        const dur = Number(ms);
+        if (Number.isFinite(dur) && dur > 0) {
+          programmaticUntil = Math.max(programmaticUntil, now() + dur);
+        } else {
+          programmatic = true;
+        }
+      },
+      endProgrammatic() {
+        programmatic = false;
+        programmaticUntil = 0;
+      },
       shouldScroll(outOfView) { return shouldScrollFollow(armed, outOfView); }
     };
+  }
+  function ag_normalizeWheelDelta(delta, deltaMode, pageHeight) {
+    const d = Number(delta) || 0;
+    if (!d) return 0;
+    if (deltaMode === 1) return d * 16;
+    if (deltaMode === 2) return d * (Number(pageHeight) > 0 ? Number(pageHeight) : 600);
+    return d;
+  }
+  function ag_canScrollInDirection(el, deltaY) {
+    if (!el || !deltaY) return false;
+    const sh = Number(el.scrollHeight) || 0;
+    const ch = Number(el.clientHeight) || 0;
+    if (sh <= ch + 1) return false;
+    const st = Number(el.scrollTop) || 0;
+    if (deltaY > 0) return (st + ch) < (sh - 1);
+    return st > 1;
+  }
+  function ag_canScrollXInDirection(el, deltaX) {
+    if (!el || !deltaX) return false;
+    const sw = Number(el.scrollWidth) || 0;
+    const cw = Number(el.clientWidth) || 0;
+    if (sw <= cw + 1) return false;
+    const sl = Number(el.scrollLeft) || 0;
+    if (deltaX > 0) return (sl + cw) < (sw - 1);
+    return sl > 1;
+  }
+  function ag_isScrollbarPointerEvent(e, sc) {
+    if (!e || !sc || e.target !== sc) return false;
+    if (typeof sc.getBoundingClientRect !== 'function') return false;
+    const rect = sc.getBoundingClientRect();
+    let bl = 0, br = 0, bt = 0, bb = 0;
+    try {
+      const cs = getComputedStyle(sc);
+      bl = parseFloat(cs.borderLeftWidth) || 0;
+      br = parseFloat(cs.borderRightWidth) || 0;
+      bt = parseFloat(cs.borderTopWidth) || 0;
+      bb = parseFloat(cs.borderBottomWidth) || 0;
+    } catch { /* ignore */ }
+    const sbW = (Number(sc.offsetWidth) || 0) - (Number(sc.clientWidth) || 0) - bl - br;
+    const sbH = (Number(sc.offsetHeight) || 0) - (Number(sc.clientHeight) || 0) - bt - bb;
+    if (sbW >= 4 && e.clientX >= (rect.left + bl + sc.clientWidth) && e.clientX <= rect.right) return true;
+    if (sbH >= 4 && e.clientY >= (rect.top + bt + sc.clientHeight) && e.clientY <= rect.bottom) return true;
+    return false;
+  }
+  function ag_findScrollableSubcontainer(target, boundary, deltaY, deltaX) {
+    const start = target && target.nodeType === 1 ? target : target && target.parentElement;
+    if (!start) return null;
+    const win = (start.ownerDocument && start.ownerDocument.defaultView) || (typeof window !== 'undefined' ? window : null);
+    const getCS = win && typeof win.getComputedStyle === 'function' ? win.getComputedStyle.bind(win) : (typeof getComputedStyle === 'function' ? getComputedStyle : null);
+    const body = start.ownerDocument && start.ownerDocument.body;
+    const docEl = start.ownerDocument && start.ownerDocument.documentElement;
+    const vertical = Math.abs(deltaY || 0) >= Math.abs(deltaX || 0);
+    for (let node = start; node && node !== boundary && node !== body && node !== docEl; node = node.parentElement) {
+      if (node.matches && node.matches('.ag-speaker-picker, .ag-rename-menu, .agilo-correction-modal, .ed-rail, #rail-list')) {
+        return node;
+      }
+      if (!getCS) continue;
+      const cs = getCS(node);
+      if (!cs) continue;
+      if (vertical && deltaY) {
+        const oy = cs.overflowY || cs.overflow;
+        if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && ag_canScrollInDirection(node, deltaY)) {
+          return node;
+        }
+      } else if (!vertical && deltaX) {
+        const ox = cs.overflowX || cs.overflow;
+        if ((ox === 'auto' || ox === 'scroll' || ox === 'overlay') && ag_canScrollXInDirection(node, deltaX)) {
+          return node;
+        }
+      }
+    }
+    return null;
+  }
+  function ag_isEditableKeyboardTarget(target, key) {
+    if (!target || target.nodeType !== 1) return false;
+    if (target.isContentEditable) return true;
+    if (typeof target.closest === 'function') {
+      if (target.closest('[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], .ag-seg__text, .ag-plain, input, textarea, select, [role="textbox"], [role="combobox"], [role="searchbox"]')) {
+        return true;
+      }
+      if (key === ' ' && target.closest('button, a, summary, [role="button"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="switch"], audio, video')) {
+        return true;
+      }
+    }
+    const tag = String(target.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (key === ' ' && (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY' || tag === 'AUDIO' || tag === 'VIDEO')) return true;
+    return false;
+  }
+  function ag_resolveKeyboardScrollDelta(e, clientHeight, target, hasModalOpen) {
+    if (!e || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || hasModalOpen) return 0;
+    const isSpace = e.key === ' ' || e.code === 'Space';
+    const isPageDown = e.key === 'PageDown';
+    const isPageUp = e.key === 'PageUp';
+    if (!isSpace && !isPageDown && !isPageUp) return 0;
+    if (ag_isEditableKeyboardTarget(target, isSpace ? ' ' : e.key)) return 0;
+    const step = Math.max(120, Math.round((Number(clientHeight) || 600) * 0.85));
+    if (isPageDown) return step;
+    if (isPageUp) return -step;
+    return e.shiftKey ? -step : step;
   }
   window.AgiloTranscriptComfort = window.AgiloTranscriptComfort || {
     trimSplitNewlines, shouldScrollFollow, resolveActiveSegmentIndex,
     foldSpeakerSearch, isJunkSpeakerLabel, filterSpeakerRoster, shouldCreateSpeakerFromQuery, speakerRosterStorageKey,
     computePopoverPlace, anchorVisibleInPane,
     clampOffset, sliceTextAt, computeMidStart, hasSpeakerLabels,
-    createFollowController
+    createFollowController,
+    ag_normalizeWheelDelta, ag_canScrollInDirection, ag_canScrollXInDirection,
+    ag_isScrollbarPointerEvent, ag_findScrollableSubcontainer,
+    ag_isEditableKeyboardTarget, ag_resolveKeyboardScrollDelta
   };
 
   function dispatchTranscriptFollow(armed) {
@@ -295,14 +418,114 @@
     if (leftover.closest('#ag-editor-chrome-dock')) return;
     if (leftover.closest('#pane-transcript')) leftover.remove();
   }
+  function ag_disarmTranscriptFollowUser() {
+    const follow = window.AgiloTranscriptFollow;
+    if (!follow) return;
+    if (typeof follow.disarmUser === 'function') follow.disarmUser();
+    else follow.disarm();
+  }
   function bindFollowPause(sc) {
     const follow = window.AgiloTranscriptFollow;
     if (!follow || !sc || sc.__followPauseBound) return;
     sc.__followPauseBound = true;
-    const pause = () => follow.disarm();
-    sc.addEventListener('wheel', pause, { passive: true });
-    sc.addEventListener('touchmove', pause, { passive: true });
+    const pauseUser = () => ag_disarmTranscriptFollowUser();
+    sc.addEventListener('wheel', pauseUser, { passive: true });
+    sc.addEventListener('touchmove', pauseUser, { passive: true });
+    sc.addEventListener('pointerdown', (e) => {
+      if (ag_isScrollbarPointerEvent(e, sc)) {
+        sc.__agiloUserScrollIntentUntil = Date.now() + 2500;
+        pauseUser();
+      }
+    }, { passive: true });
+    sc.addEventListener('scroll', () => {
+      if (sc.__agiloUserScrollIntentUntil && Date.now() < sc.__agiloUserScrollIntentUntil) {
+        pauseUser();
+        return;
+      }
+      follow.disarm();
+    }, { passive: true });
   }
+  function ag_getActiveEditorScrollport(doc) {
+    const d = doc || document;
+    const pairs = [
+      [d.getElementById('pane-transcript'), d.getElementById('transcriptEditor') || d.getElementById('ag-transcript') || d.querySelector('[data-editor="transcript"]')],
+      [d.getElementById('pane-summary'), d.getElementById('summaryEditor') || d.getElementById('ag-summary') || d.querySelector('[data-editor="summary"]')],
+      [d.getElementById('pane-chat'), d.getElementById('chatView')]
+    ];
+    for (let i = 0; i < pairs.length; i++) {
+      const pane = pairs[i][0];
+      const inner = pairs[i][1];
+      if (!pane || !isVisible(pane)) continue;
+      if (inner && inner.scrollHeight > inner.clientHeight + 1) return inner;
+      if (pane.scrollHeight > pane.clientHeight + 1) return pane;
+      return inner || pane;
+    }
+    return null;
+  }
+  function ag_isTranscriptScrollport(el) {
+    if (!el) return false;
+    return el === pickTranscriptEl() || el.id === 'pane-transcript';
+  }
+  function ag_scrollPaneByKeyboard(e, scrollport, hasModalOpen) {
+    if (!scrollport || scrollport.scrollHeight <= scrollport.clientHeight + 1) return false;
+    const delta = ag_resolveKeyboardScrollDelta(e, scrollport.clientHeight, e.target, !!hasModalOpen);
+    if (!delta) return false;
+    if (ag_isTranscriptScrollport(scrollport)) ag_disarmTranscriptFollowUser();
+    const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    try {
+      scrollport.scrollBy({ top: delta, behavior: reduceMotion ? 'auto' : 'smooth' });
+    } catch {
+      scrollport.scrollTop += delta;
+    }
+    e.preventDefault();
+    return true;
+  }
+  function ag_bindEditorScrollNavigation() {
+    if (window.__agiloEditorScrollNavBound) return;
+    window.__agiloEditorScrollNavBound = true;
+    const attachWheelToMain = () => {
+      const mainEl = document.querySelector('main.ed-main') || document.querySelector('.ed-main');
+      if (!mainEl || mainEl.__agiloWheelRouterBound) return !!mainEl;
+      mainEl.__agiloWheelRouterBound = true;
+      mainEl.addEventListener('wheel', (e) => {
+        if (e.ctrlKey || e.defaultPrevented) return;
+        const scrollport = ag_getActiveEditorScrollport(document);
+        if (!scrollport || scrollport.scrollHeight <= scrollport.clientHeight + 1) return;
+        const dy = ag_normalizeWheelDelta(e.deltaY, e.deltaMode, scrollport.clientHeight);
+        const dx = ag_normalizeWheelDelta(e.deltaX, e.deltaMode, scrollport.clientWidth);
+        if (!dy || Math.abs(dx) > Math.abs(dy)) return;
+        if (ag_findScrollableSubcontainer(e.target, scrollport, dy, dx)) return;
+        if (scrollport.contains(e.target)) {
+          if (ag_isTranscriptScrollport(scrollport)) ag_disarmTranscriptFollowUser();
+          return;
+        }
+        if (ag_canScrollInDirection(scrollport, dy)) {
+          if (ag_isTranscriptScrollport(scrollport)) ag_disarmTranscriptFollowUser();
+          scrollport.scrollTop += dy;
+          e.preventDefault();
+        }
+      }, { passive: false });
+      return true;
+    };
+    if (!attachWheelToMain()) {
+      let tries = 0;
+      const timer = setInterval(() => {
+        tries++;
+        if (attachWheelToMain() || tries > 40) clearInterval(timer);
+      }, 250);
+    }
+    const te = pickTranscriptEl();
+    if (te) bindFollowPause(te);
+    const pt = byId('pane-transcript');
+    if (pt) bindFollowPause(pt);
+    document.addEventListener('keydown', (e) => {
+      const hasModalOpen = !!document.querySelector('.ag-speaker-picker, .ag-rename-menu, .agilo-correction-modal');
+      const scrollport = ag_getActiveEditorScrollport(document);
+      ag_scrollPaneByKeyboard(e, scrollport, hasModalOpen);
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ag_bindEditorScrollNavigation);
+  else ag_bindEditorScrollNavigation();
   function applySplitTrimNearCaret() {
     const sel = window.getSelection();
     if (!sel || !sel.rangeCount) return;
@@ -897,6 +1120,8 @@
             try {
               const body = idoc.body;
               if (!body) return;
+              const paneSummary = byId('pane-summary');
+              if (paneSummary && !isVisible(paneSummary)) return;
               const root = idoc.documentElement;
               const measured = Math.max(
                 body.scrollHeight,
@@ -912,6 +1137,54 @@
             }
           };
           [0, 120, 450, 1400].forEach((ms) => setTimeout(scheduleSummaryIframeFit, ms));
+          try {
+            const paneSummary = byId('pane-summary');
+            if (paneSummary && !ifr.__agiloSummaryFitObserver) {
+              const obs = new MutationObserver(() => {
+                if (isVisible(paneSummary)) {
+                  scheduleSummaryIframeFit();
+                  setTimeout(scheduleSummaryIframeFit, 120);
+                }
+              });
+              obs.observe(paneSummary, { attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
+              ifr.__agiloSummaryFitObserver = obs;
+            }
+            if (typeof ResizeObserver === 'function' && idoc.body && !ifr.__agiloSummaryResizeObserver) {
+              const ro = new ResizeObserver(() => scheduleSummaryIframeFit());
+              ro.observe(idoc.body);
+              ifr.__agiloSummaryResizeObserver = ro;
+            }
+          } catch { /* ignore */ }
+          if (idoc.__agiloSummaryWheelHandler) {
+            try { idoc.removeEventListener('wheel', idoc.__agiloSummaryWheelHandler); } catch { /* ignore */ }
+          }
+          if (idoc.__agiloSummaryKeyHandler) {
+            try { idoc.removeEventListener('keydown', idoc.__agiloSummaryKeyHandler); } catch { /* ignore */ }
+          }
+          idoc.__agiloSummaryWheelHandler = (e) => {
+            if (e.ctrlKey || e.defaultPrevented) return;
+            const scrollport = ag_getActiveEditorScrollport(document) || pickSummaryEl() || byId('pane-summary');
+            if (!scrollport) return;
+            const dy = ag_normalizeWheelDelta(e.deltaY, e.deltaMode, scrollport.clientHeight);
+            const dx = ag_normalizeWheelDelta(e.deltaX, e.deltaMode, scrollport.clientWidth);
+            if (!dy || Math.abs(dx) > Math.abs(dy)) return;
+            if (ag_findScrollableSubcontainer(e.target, idoc.body, dy, dx)) return;
+            if (idoc.body && idoc.body.scrollHeight > (ifr.clientHeight + 30)) {
+              scheduleSummaryIframeFit();
+            }
+            if (ag_canScrollInDirection(scrollport, dy)) {
+              scrollport.scrollTop += dy;
+              e.preventDefault();
+            }
+          };
+          idoc.__agiloSummaryKeyHandler = (e) => {
+            const hasModalOpen = !!document.querySelector('.ag-speaker-picker, .ag-rename-menu, .agilo-correction-modal');
+            const scrollport = ag_getActiveEditorScrollport(document) || pickSummaryEl() || byId('pane-summary');
+            ag_scrollPaneByKeyboard(e, scrollport, hasModalOpen);
+          };
+          idoc.addEventListener('wheel', idoc.__agiloSummaryWheelHandler, { passive: false });
+          idoc.addEventListener('keydown', idoc.__agiloSummaryKeyHandler);
+          idoc.__agiloSummaryScrollBridgeBound = true;
         } catch (e) {
           console.error('[Editor] Erreur écriture iframe:', e);
           // Fallback : utiliser srcdoc si contentDocument ne fonctionne pas
@@ -1508,9 +1781,22 @@
     bindFollowPause(container);
     const outOfView = agiloIsOutOfView(el, container, { top: 100, bottom: 120 });
     if (!force && !follow.shouldScroll(outOfView)) return;
-    follow.beginProgrammatic();
+    follow.beginProgrammatic(700);
     agiloScrollIntoView(el, { allowWindow: false });
-    requestAnimationFrame(() => { follow.endProgrammatic(); });
+    if (container && typeof container.addEventListener === 'function') {
+      if (container.__agiloFollowProgTimer) clearTimeout(container.__agiloFollowProgTimer);
+      const finishProgrammatic = () => {
+        if (container.__agiloFollowProgTimer) {
+          clearTimeout(container.__agiloFollowProgTimer);
+          container.__agiloFollowProgTimer = 0;
+        }
+        follow.endProgrammatic();
+      };
+      container.addEventListener('scrollend', finishProgrammatic, { once: true, passive: true });
+      container.__agiloFollowProgTimer = setTimeout(finishProgrammatic, 700);
+    } else {
+      requestAnimationFrame(() => { follow.endProgrammatic(); });
+    }
   }
 
   const _transcriptFollow = createFollowController({
@@ -1520,6 +1806,8 @@
     }
   });
   window.AgiloTranscriptFollow = _transcriptFollow;
+  bindFollowPause(pickTranscriptEl());
+  bindFollowPause(byId('pane-transcript'));
 
   function syncDomToModel() {
     const root = editors.transcript;
@@ -4387,6 +4675,109 @@
       }
 
       /* =====================================================================
+         SCROLLPORTS & BARRE CLASSIQUE ATTRAPABLE (Transcription / CR / Assistant)
+         ===================================================================== */
+      #pane-transcript.is-active,
+      #pane-summary.is-active,
+      #pane-chat.is-active {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+      #pane-transcript.edtr-pane,
+      #pane-summary.edtr-pane,
+      #pane-chat.edtr-pane {
+        overflow: visible;
+      }
+      #transcriptEditor,
+      #summaryEditor {
+        height: clamp(460px, calc(100dvh - 11rem), 84dvh);
+        max-height: calc(100dvh - 8rem);
+        min-height: 260px;
+        overflow-y: auto;
+        overflow-x: hidden;
+        overscroll-behavior: contain;
+      }
+      #summaryEditor,
+      #summaryEditor.ag-summary-readonly {
+        overflow-x: auto;
+        overflow-y: auto;
+      }
+      #chatView {
+        max-height: clamp(320px, calc(100dvh - 15rem), 72dvh);
+        overflow-y: auto;
+        overflow-x: hidden;
+        overscroll-behavior: contain;
+      }
+      #transcriptEditor::-webkit-scrollbar,
+      #summaryEditor::-webkit-scrollbar,
+      #chatView::-webkit-scrollbar {
+        width: 12px;
+        height: 12px;
+      }
+      #transcriptEditor::-webkit-scrollbar-track,
+      #summaryEditor::-webkit-scrollbar-track,
+      #chatView::-webkit-scrollbar-track {
+        background: #eef2f7;
+        border-radius: 999px;
+      }
+      #transcriptEditor::-webkit-scrollbar-thumb,
+      #summaryEditor::-webkit-scrollbar-thumb,
+      #chatView::-webkit-scrollbar-thumb {
+        background: color-mix(in srgb, var(--agilo-primary, var(--color--blue, #174a96)) 45%, #8fa3bf);
+        border: 2px solid #eef2f7;
+        border-radius: 999px;
+        min-height: 44px;
+      }
+      #transcriptEditor::-webkit-scrollbar-thumb:hover,
+      #summaryEditor::-webkit-scrollbar-thumb:hover,
+      #chatView::-webkit-scrollbar-thumb:hover {
+        background: color-mix(in srgb, var(--agilo-primary, var(--color--blue, #174a96)) 72%, #64748b);
+      }
+      #transcriptEditor::-webkit-scrollbar-thumb:active,
+      #summaryEditor::-webkit-scrollbar-thumb:active,
+      #chatView::-webkit-scrollbar-thumb:active {
+        background: var(--agilo-primary, var(--color--blue, #174a96));
+      }
+      #transcriptEditor::-webkit-scrollbar-corner,
+      #summaryEditor::-webkit-scrollbar-corner,
+      #chatView::-webkit-scrollbar-corner {
+        background: #eef2f7;
+      }
+      @supports (-moz-appearance: none) {
+        #transcriptEditor,
+        #summaryEditor,
+        #chatView {
+          scrollbar-width: auto;
+          scrollbar-color: #6b84aa #eef2f7;
+        }
+      }
+      @media (max-width: 767px) {
+        #transcriptEditor,
+        #summaryEditor {
+          height: auto;
+          max-height: 75dvh;
+          min-height: 220px;
+          -webkit-overflow-scrolling: touch;
+        }
+        #chatView {
+          max-height: 60dvh;
+          -webkit-overflow-scrolling: touch;
+        }
+        #transcriptEditor::-webkit-scrollbar,
+        #summaryEditor::-webkit-scrollbar,
+        #chatView::-webkit-scrollbar {
+          width: 8px;
+          height: 8px;
+        }
+        #transcriptEditor::-webkit-scrollbar-thumb,
+        #summaryEditor::-webkit-scrollbar-thumb,
+        #chatView::-webkit-scrollbar-thumb {
+          border-width: 1px;
+        }
+      }
+
+      /* =====================================================================
          MENU DE PORTÉE — Renommage locuteur (version FIXED + responsive)
          ===================================================================== */
       .ag-rename-menu{
@@ -4637,7 +5028,7 @@
     if (jid) loadJob(jid);
   });
   function serializeSmart() { return ''; }
-  window.AgiloEditors = { ...(window.AgiloEditors || {}), loadJob, serializeSmart, scrollIntoView: agiloScrollIntoView };
+  window.AgiloEditors = { ...(window.AgiloEditors || {}), loadJob, serializeSmart, scrollIntoView: agiloScrollIntoView, injectSummaryContent };
 
   function openChatTab() {
     if (window.AgiloChat?.openConversation) { try { window.AgiloChat.openConversation(); } catch { } }
@@ -4682,7 +5073,7 @@
     }, { passive: true });
   }
 
-  window.__agiloEditorConfidenceVersion = '1.09.35-rename-forward';
+  window.__agiloEditorConfidenceVersion = '1.09.36-visible-scrollbar';
 
   const CORRECTION_POLL_MS = 5000;
   const CORRECTION_WAIT_MS = 30 * 60 * 1000;
