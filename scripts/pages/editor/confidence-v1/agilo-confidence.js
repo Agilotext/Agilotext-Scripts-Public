@@ -7,6 +7,8 @@
 
   const DEFAULT_API_BASE = 'https://api.agilotext.com/api/v1';
   const STORAGE_HELPER_SEEN = 'agilo:confidence-helper-seen:v1';
+  const COOKIE_HELPER_SEEN = 'agilo_confidence_helper_seen';
+  const COOKIE_HELPER_MAX_AGE = 31536000;
   const STORAGE_VISIBLE = 'agilo:confidence-visible:v2';
   const LEVELS = new Set(['normal', 'verify', 'low']);
   const REVIEW_STATES = new Set(['pending', 'verified', 'ignored']);
@@ -36,6 +38,7 @@
   };
   let __warnedApplyKey = '';
   let __helperOpen = null;
+  let __helperDismissedInSession = false;
 
   function debugLog(reason, details) {
     if (window.AGILO_DEBUG) {
@@ -63,6 +66,47 @@
     }
   }
 
+  function cookieGet(name) {
+    try {
+      const raw = typeof document !== 'undefined' ? String(document.cookie || '') : '';
+      if (!raw) return null;
+      const prefix = encodeURIComponent(name) + '=';
+      const parts = raw.split(';');
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i].trim();
+        if (part.startsWith(prefix)) {
+          return decodeURIComponent(part.slice(prefix.length));
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  function cookieSet(name, value, maxAgeSeconds = COOKIE_HELPER_MAX_AGE) {
+    try {
+      if (typeof document === 'undefined') return;
+      const parts = [
+        `${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`,
+        'path=/',
+        `max-age=${Math.max(0, Number(maxAgeSeconds) || COOKIE_HELPER_MAX_AGE)}`,
+        'SameSite=Lax'
+      ];
+      const loc = window.location || null;
+      const host = String(loc?.hostname || '').toLowerCase();
+      if (host === 'agilotext.com' || host.endsWith('.agilotext.com')) {
+        parts.push('domain=.agilotext.com');
+      }
+      if (loc?.protocol === 'https:') {
+        parts.push('Secure');
+      }
+      document.cookie = parts.join('; ');
+    } catch {
+      /* ignore blocked cookies */
+    }
+  }
+
   function readConfidenceVisiblePreference() {
     return storageGet(STORAGE_VISIBLE) === 'true';
   }
@@ -72,11 +116,22 @@
   }
 
   function isHelperSeen() {
-    return storageGet(STORAGE_HELPER_SEEN) === 'true';
+    if (__helperDismissedInSession) return true;
+    const fromStorage = storageGet(STORAGE_HELPER_SEEN) === 'true';
+    const fromCookie = cookieGet(COOKIE_HELPER_SEEN) === '1';
+    if (fromStorage || fromCookie) {
+      __helperDismissedInSession = true;
+      if (!fromStorage) storageSet(STORAGE_HELPER_SEEN, 'true');
+      if (!fromCookie) cookieSet(COOKIE_HELPER_SEEN, '1', COOKIE_HELPER_MAX_AGE);
+      return true;
+    }
+    return false;
   }
 
   function dismissHelper() {
+    __helperDismissedInSession = true;
     storageSet(STORAGE_HELPER_SEEN, 'true');
+    cookieSet(COOKIE_HELPER_SEEN, '1', COOKIE_HELPER_MAX_AGE);
     __helperOpen = false;
     const helper = document.getElementById('ag-confidence-helper');
     if (helper) helper.remove();

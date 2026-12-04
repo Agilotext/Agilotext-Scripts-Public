@@ -371,7 +371,7 @@
       if (target.closest('[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], .ag-seg__text, .ag-plain, input, textarea, select, [role="textbox"], [role="combobox"], [role="searchbox"]')) {
         return true;
       }
-      if (key === ' ' && target.closest('button, a, summary, [role="button"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="switch"], audio, video')) {
+      if (key === ' ' && target.closest('button, a, summary, .ia-chip, [role="button"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="switch"], audio, video')) {
         return true;
       }
     }

@@ -88,13 +88,35 @@ function makeDom() {
 
 function boot(opts = {}) {
   const storage = new Map(Object.entries(opts.storage || {}));
+  const cookieJar = new Map(Object.entries(opts.cookies || {}));
+  const cookieWrites = [];
+  const doc = makeDom();
+  Object.defineProperty(doc, 'cookie', {
+    get() {
+      return Array.from(cookieJar.entries()).map(([k, v]) => `${k}=${v}`).join('; ');
+    },
+    set(raw) {
+      const str = String(raw || '');
+      cookieWrites.push(str);
+      const first = str.split(';')[0] || '';
+      const eq = first.indexOf('=');
+      if (eq > 0) cookieJar.set(first.slice(0, eq).trim(), first.slice(eq + 1).trim());
+    }
+  });
   const window = {
     __agiloConfidence: false,
     AGILOTEXT_ENABLE_CONFIDENCE: opts.enableConfidence !== false,
     _segments: [],
     innerWidth: 1024,
+    location: {
+      hostname: opts.hostname || 'www.agilotext.com',
+      protocol: opts.protocol || 'https:'
+    },
     fetch: opts.fetch || (async () => ({ ok: false })),
-    localStorage: {
+    localStorage: opts.throwStorage ? {
+      getItem() { throw new Error('blocked'); },
+      setItem() { throw new Error('blocked'); }
+    } : {
       getItem(key) {
         return storage.has(key) ? storage.get(key) : null;
       },
@@ -109,10 +131,12 @@ function boot(opts = {}) {
   };
   window.window = window;
 
-  const sandbox = { window, document: makeDom() };
+  const sandbox = { window, document: doc };
   vm.runInNewContext(src, sandbox);
   const api = sandbox.window.AgiloConfidence;
   api.__storage = storage;
+  api.__cookies = cookieJar;
+  api.__cookieWrites = cookieWrites;
   return api;
 }
 
@@ -263,11 +287,28 @@ async function run() {
   assert(AC.shouldShowHelper({ verifySegments: 1, lowSegments: 0 }) === true, 'helper visible si passages à relire et jamais vu');
   assert(AC.shouldShowHelper({ verifySegments: 0, lowSegments: 0 }) === false, 'helper absent sans passage à relire');
   AC.dismissHelper();
-  assert(AC.__storage.get('agilo:confidence-helper-seen:v1') === 'true', 'Compris persiste helper vu');
+  assert(AC.__storage.get('agilo:confidence-helper-seen:v1') === 'true', 'Compris persiste helper vu (localStorage)');
+  assert(AC.__cookies.get('agilo_confidence_helper_seen') === '1', 'Compris persiste helper vu (cookie)');
+  assert(AC.__cookieWrites.some((c) => c.includes('domain=.agilotext.com') && c.includes('max-age=31536000') && c.includes('Secure')), 'cookie prod scopé .agilotext.com 1 an Secure');
   assert(AC.shouldShowHelper({ verifySegments: 1, lowSegments: 0 }) === false, 'helper absent après Compris');
 
   const ACHelperSeen = boot({ storage: { 'agilo:confidence-helper-seen:v1': 'true' } });
   assert(ACHelperSeen.shouldShowHelper({ verifySegments: 1, lowSegments: 0 }) === false, 'helper absent si localStorage helper vu');
+  assert(ACHelperSeen.__cookies.get('agilo_confidence_helper_seen') === '1', 'localStorage existant resynchronise le cookie');
+
+  const ACHelperCookieOnly = boot({ cookies: { agilo_confidence_helper_seen: '1' } });
+  assert(ACHelperCookieOnly.shouldShowHelper({ verifySegments: 1, lowSegments: 0 }) === false, 'helper absent si cookie seul présent');
+  assert(ACHelperCookieOnly.__storage.get('agilo:confidence-helper-seen:v1') === 'true', 'cookie présent resynchronise localStorage');
+
+  const ACHelperStaging = boot({ hostname: 'agilotext-test.webflow.io' });
+  ACHelperStaging.dismissHelper();
+  assert(ACHelperStaging.__cookieWrites.some((c) => c.includes('agilo_confidence_helper_seen=1') && !c.includes('domain=.agilotext.com')), 'cookie staging sans domain=.agilotext.com');
+
+  const ACHelperBlockedStorage = boot({ throwStorage: true });
+  assert(ACHelperBlockedStorage.shouldShowHelper({ verifySegments: 1, lowSegments: 0 }) === true, 'helper visible avant Compris même sans localStorage');
+  ACHelperBlockedStorage.dismissHelper();
+  assert(ACHelperBlockedStorage.shouldShowHelper({ verifySegments: 1, lowSegments: 0 }) === false, 'helper reste masqué après Compris même si localStorage bloqué');
+  assert(ACHelperBlockedStorage.__cookies.get('agilo_confidence_helper_seen') === '1', 'cookie posé même si localStorage bloqué');
 
   const ACVisibleOff = boot();
   assert(ACVisibleOff.readConfidenceVisiblePreference() === false, 'préférence OFF par défaut');

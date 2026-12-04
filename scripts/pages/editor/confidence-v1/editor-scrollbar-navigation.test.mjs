@@ -184,6 +184,7 @@ test('clavier PageDown / PageUp / Espace : défile hors champ, bloqué en éditi
   };
   const input = { nodeType: 1, tagName: 'INPUT', isContentEditable: false, closest: (s) => s.includes('input') ? {} : null };
   const button = { nodeType: 1, tagName: 'BUTTON', isContentEditable: false, closest: (s) => s.includes('button') ? {} : null };
+  const iaChip = { nodeType: 1, tagName: 'DIV', isContentEditable: false, closest: (s) => s.includes('.ia-chip') ? {} : null };
 
   assert.equal(api.ag_resolveKeyboardScrollDelta({ key: 'PageDown' }, 700, plainDiv, false), 595);
   assert.equal(api.ag_resolveKeyboardScrollDelta({ key: 'PageUp' }, 700, plainDiv, false), -595);
@@ -195,8 +196,9 @@ test('clavier PageDown / PageUp / Espace : défile hors champ, bloqué en éditi
   assert.equal(api.ag_resolveKeyboardScrollDelta({ key: ' ', code: 'Space' }, 700, segText, false), 0);
   assert.equal(api.ag_resolveKeyboardScrollDelta({ key: 'PageDown' }, 700, input, false), 0);
 
-  // Espace sur un bouton laisse le bouton s'activer, PageDown reste permis
+  // Espace sur un bouton ou .ia-chip laisse le contrôle s'activer, PageDown reste permis
   assert.equal(api.ag_resolveKeyboardScrollDelta({ key: ' ', code: 'Space' }, 700, button, false), 0);
+  assert.equal(api.ag_resolveKeyboardScrollDelta({ key: ' ', code: 'Space' }, 700, iaChip, false), 0);
   assert.equal(api.ag_resolveKeyboardScrollDelta({ key: 'PageDown' }, 700, button, false), 595);
 
   // Modale ouverte ou modificateurs (Alt+flèche, Cmd+Espace) : ignorés
