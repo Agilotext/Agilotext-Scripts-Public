@@ -37,12 +37,13 @@ const api = new Function(
   extractFunction('ag_findScrollableSubcontainer') + '\n' +
   extractFunction('ag_isEditableKeyboardTarget') + '\n' +
   extractFunction('ag_resolveKeyboardScrollDelta') + '\n' +
-  'return { createFollowController, ag_normalizeWheelDelta, ag_canScrollInDirection, ag_canScrollXInDirection, ag_hasMoreContentBelow, ag_isScrollbarPointerEvent, ag_findScrollableSubcontainer, ag_isEditableKeyboardTarget, ag_resolveKeyboardScrollDelta };'
+  extractFunction('ag_shouldResumeHiddenAudio') + '\n' +
+  'return { createFollowController, ag_normalizeWheelDelta, ag_canScrollInDirection, ag_canScrollXInDirection, ag_hasMoreContentBelow, ag_isScrollbarPointerEvent, ag_findScrollableSubcontainer, ag_isEditableKeyboardTarget, ag_resolveKeyboardScrollDelta, ag_shouldResumeHiddenAudio };'
 )();
 
-test('syntaxe valide et version 1.09.38-editor-fill-height', () => {
+test('syntaxe valide et version 1.09.39-suite-audio', () => {
   assert.doesNotThrow(() => new Function(src));
-  assert.equal(src.includes("window.__agiloEditorConfidenceVersion = '1.09.38-editor-fill-height'"), true);
+  assert.equal(src.includes("window.__agiloEditorConfidenceVersion = '1.09.39-suite-audio'"), true);
 });
 
 test('CSS : barre classique 12px ciblée sur les trois scrollports, sans toucher .ed-body ni * ni #rail-list', () => {
@@ -175,7 +176,7 @@ test('ag_findScrollableSubcontainer respecte un pre scrollable, un tableau large
   assert.equal(api.ag_findScrollableSubcontainer(picker, scrollport, 40, 0), picker);
 });
 
-test('clavier PageDown / PageUp / Espace : défile hors champ, bloqué en édition et laisse les flèches intactes', () => {
+test('clavier PageDown / PageUp défilent, Espace reste au lecteur', () => {
   const plainDiv = { nodeType: 1, tagName: 'DIV', isContentEditable: false, closest: () => null };
   const segText = {
     nodeType: 1,
@@ -189,8 +190,8 @@ test('clavier PageDown / PageUp / Espace : défile hors champ, bloqué en éditi
 
   assert.equal(api.ag_resolveKeyboardScrollDelta({ key: 'PageDown' }, 700, plainDiv, false), 595);
   assert.equal(api.ag_resolveKeyboardScrollDelta({ key: 'PageUp' }, 700, plainDiv, false), -595);
-  assert.equal(api.ag_resolveKeyboardScrollDelta({ key: ' ', code: 'Space' }, 700, plainDiv, false), 595);
-  assert.equal(api.ag_resolveKeyboardScrollDelta({ key: ' ', code: 'Space', shiftKey: true }, 700, plainDiv, false), -595);
+  assert.equal(api.ag_resolveKeyboardScrollDelta({ key: ' ', code: 'Space' }, 700, plainDiv, false), 0);
+  assert.equal(api.ag_resolveKeyboardScrollDelta({ key: ' ', code: 'Space', shiftKey: true }, 700, plainDiv, false), 0);
 
   // Dans un segment éditable ou un champ : bloqué
   assert.equal(api.ag_resolveKeyboardScrollDelta({ key: 'PageDown' }, 700, segText, false), 0);
@@ -226,5 +227,17 @@ test('iframe compte rendu, barre suite et bindFollowPause câblés', () => {
   assert.equal(src.includes('Suite du compte rendu'), true);
   assert.equal(src.includes('function ag_fitEditorScrollportsHeight('), true);
   assert.equal(src.includes('ag_bindEditorHeightFit()'), true);
-  assert.equal(src.includes("min-height: clamp(480px, calc(100dvh - 9rem), 92dvh)"), true);
+  assert.equal(src.includes('right: 1.375rem'), true);
+  assert.equal(src.includes('min-height: clamp(30rem, calc(100dvh - 9rem), 92dvh)'), true);
+  assert.equal(src.includes('max-width: 48rem'), true);
+  assert.equal(src.includes('function ag_shouldResumeHiddenAudio('), true);
+  assert.equal(src.includes('function ag_bindAudioKeepPlaying('), true);
+});
+
+test('ag_shouldResumeHiddenAudio ne reprend qu’une lecture voulue, cachée, non terminée', () => {
+  assert.equal(api.ag_shouldResumeHiddenAudio({ lectureVoulue: true, pauseVoulue: false, hidden: true, ended: false }), true);
+  assert.equal(api.ag_shouldResumeHiddenAudio({ lectureVoulue: true, pauseVoulue: true, hidden: true, ended: false }), false);
+  assert.equal(api.ag_shouldResumeHiddenAudio({ lectureVoulue: true, pauseVoulue: false, hidden: false, ended: false }), false);
+  assert.equal(api.ag_shouldResumeHiddenAudio({ lectureVoulue: false, pauseVoulue: false, hidden: true, ended: false }), false);
+  assert.equal(api.ag_shouldResumeHiddenAudio({ lectureVoulue: true, pauseVoulue: false, hidden: true, ended: true }), false);
 });

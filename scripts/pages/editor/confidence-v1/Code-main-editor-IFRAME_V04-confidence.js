@@ -317,10 +317,19 @@
     const st = Number(el.scrollTop) || 0;
     return (st + ch) < (sh - gap);
   }
+  function ag_rootRemPx() {
+    try {
+      const fs = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      if (fs > 0) return fs;
+    } catch { /* ignore */ }
+    return 16;
+  }
   function ag_fitEditorScrollportsHeight() {
     const winH = Number(window.innerHeight) || 0;
-    if (winH < 320) return;
-    const bottomPad = 18;
+    const rem = ag_rootRemPx();
+    if (winH < 20 * rem) return;
+    const bottomPad = Math.round(1.125 * rem);
+    const floorMin = Math.round(30 * rem);
     const targets = [
       pickTranscriptEl(),
       pickSummaryEl(),
@@ -329,24 +338,18 @@
     targets.forEach((el) => {
       const pane = el.closest('.edtr-pane, .ag-panel');
       if (pane && !isVisible(pane)) return;
-      const top = el.getBoundingClientRect().top;
-      if (!Number.isFinite(top) || top < 0) return;
+      const topRaw = el.getBoundingClientRect().top;
+      if (!Number.isFinite(topRaw)) return;
+      const visibleTop = Math.max(0, topRaw);
       let floor = winH - bottomPad;
       const rail = byId('rail-list');
       if (rail) {
         const rb = rail.getBoundingClientRect().bottom;
-        // Allonge jusqu'au bas du rail visible, sans dépasser le bas de l'écran.
-        if (Number.isFinite(rb) && rb > top + 240) {
-          floor = Math.max(floor, Math.min(rb, winH - 8));
+        if (Number.isFinite(rb) && rb > visibleTop + (15 * rem)) {
+          floor = Math.max(floor, Math.min(rb, winH - Math.round(0.5 * rem)));
         }
       }
-      const cue = el.nextElementSibling && el.nextElementSibling.classList
-        && el.nextElementSibling.classList.contains('ag-scroll-more-cue')
-        ? el.nextElementSibling
-        : null;
-      // Réserve toujours la bande « Suite » pour éviter un yo-yo hauteur / afficher-masquer.
-      const cueReserve = cue ? 36 : 0;
-      const next = Math.max(420, Math.floor(floor - top - cueReserve));
+      const next = Math.max(floorMin, Math.floor(floor - visibleTop));
       el.style.setProperty('height', next + 'px', 'important');
       el.style.setProperty('min-height', next + 'px', 'important');
       el.style.setProperty('max-height', 'none', 'important');
@@ -459,15 +462,17 @@
   }
   function ag_resolveKeyboardScrollDelta(e, clientHeight, target, hasModalOpen) {
     if (!e || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || hasModalOpen) return 0;
-    const isSpace = e.key === ' ' || e.code === 'Space';
     const isPageDown = e.key === 'PageDown';
     const isPageUp = e.key === 'PageUp';
-    if (!isSpace && !isPageDown && !isPageUp) return 0;
-    if (ag_isEditableKeyboardTarget(target, isSpace ? ' ' : e.key)) return 0;
+    if (!isPageDown && !isPageUp) return 0;
+    if (ag_isEditableKeyboardTarget(target, e.key)) return 0;
     const step = Math.max(120, Math.round((Number(clientHeight) || 600) * 0.85));
     if (isPageDown) return step;
-    if (isPageUp) return -step;
-    return e.shiftKey ? -step : step;
+    return -step;
+  }
+  function ag_shouldResumeHiddenAudio(state) {
+    const s = state || {};
+    return !!s.lectureVoulue && !s.pauseVoulue && !!s.hidden && !s.ended;
   }
   window.AgiloTranscriptComfort = window.AgiloTranscriptComfort || {
     trimSplitNewlines, shouldScrollFollow, resolveActiveSegmentIndex,
@@ -477,7 +482,7 @@
     createFollowController,
     ag_normalizeWheelDelta, ag_canScrollInDirection, ag_canScrollXInDirection, ag_hasMoreContentBelow,
     ag_isScrollbarPointerEvent, ag_findScrollableSubcontainer,
-    ag_isEditableKeyboardTarget, ag_resolveKeyboardScrollDelta
+    ag_isEditableKeyboardTarget, ag_resolveKeyboardScrollDelta, ag_shouldResumeHiddenAudio
   };
 
   function dispatchTranscriptFollow(armed) {
@@ -602,6 +607,72 @@
     });
     ag_initScrollMoreCues();
     ag_bindEditorHeightFit();
+    if (!ag_bindAudioKeepPlaying()) {
+      let audioTries = 0;
+      const audioTimer = setInterval(() => {
+        audioTries++;
+        if (ag_bindAudioKeepPlaying() || audioTries > 40) clearInterval(audioTimer);
+      }, 250);
+    }
+  }
+  function ag_bindAudioKeepPlaying() {
+    if (window.__agiloAudioKeepBound) return true;
+    const audio = byId('agilo-audio');
+    if (!audio) return false;
+    window.__agiloAudioKeepBound = true;
+    let lectureVoulue = !audio.paused && !audio.ended;
+    let pauseVoulue = false;
+    let triedWhileHidden = false;
+    const markUserPause = () => {
+      pauseVoulue = true;
+      lectureVoulue = false;
+    };
+    const markUserPlayIntent = () => {
+      if (audio.paused || audio.ended) pauseVoulue = false;
+      else markUserPause();
+    };
+    document.addEventListener('click', (e) => {
+      const hit = e.target && e.target.closest && e.target.closest('#agilo-play, [data-act="play"]');
+      if (hit) markUserPlayIntent();
+    }, true);
+    document.addEventListener('keydown', (e) => {
+      if ((e.key !== ' ' && e.code !== 'Space') || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+      const tag = String(e.target && e.target.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
+      if (e.target && e.target.closest && e.target.closest('#pane-transcript .ag-seg__text, button, a, [role="button"]')) return;
+      markUserPlayIntent();
+    }, true);
+    window.addEventListener('agilo:beforeload', () => {
+      markUserPause();
+      triedWhileHidden = false;
+    });
+    audio.addEventListener('play', () => {
+      lectureVoulue = true;
+      pauseVoulue = false;
+    });
+    audio.addEventListener('ended', () => {
+      lectureVoulue = false;
+      pauseVoulue = true;
+      triedWhileHidden = false;
+    });
+    const resume = () => {
+      const playAttempt = audio.play();
+      if (playAttempt && typeof playAttempt.catch === 'function') playAttempt.catch(() => {});
+    };
+    audio.addEventListener('pause', () => {
+      const hidden = document.hidden || document.visibilityState === 'hidden';
+      if (triedWhileHidden) return;
+      if (!ag_shouldResumeHiddenAudio({ lectureVoulue, pauseVoulue, hidden, ended: audio.ended })) return;
+      triedWhileHidden = true;
+      resume();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      const stillWanted = lectureVoulue && !pauseVoulue && !audio.ended && audio.paused;
+      triedWhileHidden = false;
+      if (stillWanted) resume();
+    });
+    return true;
   }
   function ag_refreshScrollMoreCues() {
     document.querySelectorAll('.ag-scroll-more-cue').forEach((btn) => {
@@ -4843,7 +4914,10 @@
         min-height: 0;
       }
       #pane-transcript.edtr-pane,
-      #pane-summary.edtr-pane,
+      #pane-summary.edtr-pane {
+        position: relative;
+        overflow: visible;
+      }
       #pane-chat.edtr-pane {
         overflow: visible;
       }
@@ -4852,7 +4926,7 @@
         flex: 1 1 auto;
         width: 100%;
         height: auto;
-        min-height: clamp(480px, calc(100dvh - 9rem), 92dvh);
+        min-height: clamp(30rem, calc(100dvh - 9rem), 92dvh);
         max-height: none;
         overflow-y: auto;
         overflow-x: hidden;
@@ -4869,7 +4943,7 @@
         flex: 1 1 auto;
         width: 100%;
         height: auto;
-        min-height: clamp(320px, calc(100dvh - 14rem), 78dvh);
+        min-height: clamp(20rem, calc(100dvh - 14rem), 78dvh);
         max-height: none;
         overflow-y: auto;
         overflow-x: hidden;
@@ -4877,34 +4951,40 @@
         box-sizing: border-box;
       }
       .ag-scroll-more-cue {
-        position: relative;
-        display: flex;
+        position: absolute;
+        right: 1.375rem;
+        bottom: 0.625rem;
+        z-index: 5;
+        display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 6px;
-        width: 100%;
+        gap: 0.375rem;
+        width: auto;
+        max-width: calc(100% - 2.75rem);
         margin: 0;
-        padding: 7px 12px;
-        border: 0;
-        border-top: 1px solid #e2e8f0;
-        border-radius: 0 0 8px 8px;
-        background: linear-gradient(180deg, rgba(248, 250, 252, 0.92), #f1f5f9);
+        padding: 0.375rem 0.75rem;
+        border: 1px solid color-mix(in srgb, var(--agilo-primary, var(--color--blue, #174a96)) 28%, #dbe4f0);
+        border-radius: 999px;
+        background: #fff;
         color: var(--agilo-primary, var(--color--blue, #174a96));
-        font: 600 12px/1.25 system-ui, -apple-system, Segoe UI, Roboto, Arial;
+        font: 600 0.75rem/1.25 system-ui, -apple-system, Segoe UI, Roboto, Arial;
+        box-shadow: 0 0.25rem 0.875rem rgba(23, 74, 150, 0.12);
         cursor: pointer;
-        flex: 0 0 auto;
-        transition: background 0.15s ease;
       }
       .ag-scroll-more-cue:hover {
-        background: #e6eef9;
+        background: #f4f8fd;
+      }
+      .ag-scroll-more-cue:focus-visible {
+        outline: 2px solid var(--agilo-primary, var(--color--blue, #174a96));
+        outline-offset: 0.125rem;
       }
       .ag-scroll-more-cue[hidden] {
         display: none !important;
       }
       .ag-scroll-more-cue__ico {
-        width: 14px;
-        height: 14px;
-        flex: 0 0 14px;
+        width: 0.875rem;
+        height: 0.875rem;
+        flex: 0 0 0.875rem;
       }
       #transcriptEditor::-webkit-scrollbar,
       #summaryEditor::-webkit-scrollbar,
@@ -4949,7 +5029,7 @@
           scrollbar-color: #6b84aa #eef2f7;
         }
       }
-      @media (max-width: 767px) {
+      @media (max-width: 48rem) {
         #pane-transcript.is-active,
         #pane-summary.is-active,
         #pane-chat.is-active {
@@ -4961,7 +5041,7 @@
           contain: none;
           height: auto;
           max-height: 75dvh;
-          min-height: 220px;
+          min-height: 13.75rem;
           -webkit-overflow-scrolling: touch;
         }
         #chatView {
@@ -4969,7 +5049,7 @@
           contain: none;
           height: auto;
           max-height: 60dvh;
-          min-height: 220px;
+          min-height: 13.75rem;
           -webkit-overflow-scrolling: touch;
         }
         #transcriptEditor::-webkit-scrollbar,
@@ -5281,7 +5361,7 @@
     }, { passive: true });
   }
 
-  window.__agiloEditorConfidenceVersion = '1.09.38-editor-fill-height';
+  window.__agiloEditorConfidenceVersion = '1.09.39-suite-audio';
 
   const CORRECTION_POLL_MS = 5000;
   const CORRECTION_WAIT_MS = 30 * 60 * 1000;
