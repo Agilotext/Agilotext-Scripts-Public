@@ -40,9 +40,9 @@ const api = new Function(
   'return { createFollowController, ag_normalizeWheelDelta, ag_canScrollInDirection, ag_canScrollXInDirection, ag_hasMoreContentBelow, ag_isScrollbarPointerEvent, ag_findScrollableSubcontainer, ag_isEditableKeyboardTarget, ag_resolveKeyboardScrollDelta };'
 )();
 
-test('syntaxe valide et version 1.09.37-visible-scrollbar-rail-fit', () => {
+test('syntaxe valide et version 1.09.38-editor-fill-height', () => {
   assert.doesNotThrow(() => new Function(src));
-  assert.equal(src.includes("window.__agiloEditorConfidenceVersion = '1.09.37-visible-scrollbar-rail-fit'"), true);
+  assert.equal(src.includes("window.__agiloEditorConfidenceVersion = '1.09.38-editor-fill-height'"), true);
 });
 
 test('CSS : barre classique 12px ciblée sur les trois scrollports, sans toucher .ed-body ni * ni #rail-list', () => {
@@ -224,4 +224,7 @@ test('iframe compte rendu, barre suite et bindFollowPause câblés', () => {
   assert.equal(src.includes('ag-scroll-more-cue'), true);
   assert.equal(src.includes('Suite de la transcription'), true);
   assert.equal(src.includes('Suite du compte rendu'), true);
+  assert.equal(src.includes('function ag_fitEditorScrollportsHeight('), true);
+  assert.equal(src.includes('ag_bindEditorHeightFit()'), true);
+  assert.equal(src.includes("min-height: clamp(480px, calc(100dvh - 9rem), 92dvh)"), true);
 });

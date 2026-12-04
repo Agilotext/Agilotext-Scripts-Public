@@ -317,6 +317,74 @@
     const st = Number(el.scrollTop) || 0;
     return (st + ch) < (sh - gap);
   }
+  function ag_fitEditorScrollportsHeight() {
+    const winH = Number(window.innerHeight) || 0;
+    if (winH < 320) return;
+    const bottomPad = 18;
+    const targets = [
+      pickTranscriptEl(),
+      pickSummaryEl(),
+      byId('chatView')
+    ].filter(Boolean);
+    targets.forEach((el) => {
+      const pane = el.closest('.edtr-pane, .ag-panel');
+      if (pane && !isVisible(pane)) return;
+      const top = el.getBoundingClientRect().top;
+      if (!Number.isFinite(top) || top < 0) return;
+      let floor = winH - bottomPad;
+      const rail = byId('rail-list');
+      if (rail) {
+        const rb = rail.getBoundingClientRect().bottom;
+        // Allonge jusqu'au bas du rail visible, sans dépasser le bas de l'écran.
+        if (Number.isFinite(rb) && rb > top + 240) {
+          floor = Math.max(floor, Math.min(rb, winH - 8));
+        }
+      }
+      const cue = el.nextElementSibling && el.nextElementSibling.classList
+        && el.nextElementSibling.classList.contains('ag-scroll-more-cue')
+        ? el.nextElementSibling
+        : null;
+      // Réserve toujours la bande « Suite » pour éviter un yo-yo hauteur / afficher-masquer.
+      const cueReserve = cue ? 36 : 0;
+      const next = Math.max(420, Math.floor(floor - top - cueReserve));
+      el.style.setProperty('height', next + 'px', 'important');
+      el.style.setProperty('min-height', next + 'px', 'important');
+      el.style.setProperty('max-height', 'none', 'important');
+    });
+    ag_refreshScrollMoreCues();
+  }
+  function ag_bindEditorHeightFit() {
+    if (window.__agiloEditorHeightFitBound) return;
+    window.__agiloEditorHeightFitBound = true;
+    let timer = 0;
+    const schedule = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = 0;
+        ag_fitEditorScrollportsHeight();
+      }, 40);
+    };
+    window.addEventListener('resize', schedule, { passive: true });
+    document.addEventListener('click', (e) => {
+      if (e.target && e.target.closest && e.target.closest('#tab-transcript, #tab-summary, #tab-chat, [role="tab"]')) {
+        schedule();
+        setTimeout(ag_fitEditorScrollportsHeight, 180);
+        setTimeout(ag_fitEditorScrollportsHeight, 450);
+      }
+    }, true);
+    try {
+      if (typeof ResizeObserver === 'function') {
+        const ro = new ResizeObserver(schedule);
+        const dock = byId('ag-editor-chrome-dock') || byId('agilo-audio-wrap');
+        if (dock) ro.observe(dock);
+        const main = document.querySelector('main.ed-main');
+        if (main) ro.observe(main);
+      }
+    } catch { /* ignore */ }
+    schedule();
+    setTimeout(ag_fitEditorScrollportsHeight, 200);
+    setTimeout(ag_fitEditorScrollportsHeight, 700);
+  }
   function ag_canScrollXInDirection(el, deltaX) {
     if (!el || !deltaX) return false;
     const sw = Number(el.scrollWidth) || 0;
@@ -533,6 +601,7 @@
       ag_scrollPaneByKeyboard(e, scrollport, hasModalOpen);
     });
     ag_initScrollMoreCues();
+    ag_bindEditorHeightFit();
   }
   function ag_refreshScrollMoreCues() {
     document.querySelectorAll('.ag-scroll-more-cue').forEach((btn) => {
@@ -4780,15 +4849,16 @@
       }
       #transcriptEditor,
       #summaryEditor {
-        flex: 1 1 0%;
+        flex: 1 1 auto;
         width: 100%;
-        height: 0;
-        min-height: clamp(540px, calc(100dvh - 10rem), 86dvh);
-        contain: size;
+        height: auto;
+        min-height: clamp(480px, calc(100dvh - 9rem), 92dvh);
+        max-height: none;
         overflow-y: auto;
         overflow-x: hidden;
         overscroll-behavior: contain;
         border-bottom: 1px solid #e2e8f0;
+        box-sizing: border-box;
       }
       #summaryEditor,
       #summaryEditor.ag-summary-readonly {
@@ -4796,15 +4866,15 @@
         overflow-y: auto;
       }
       #chatView {
-        flex: 1 1 0%;
+        flex: 1 1 auto;
         width: 100%;
-        height: 0;
-        min-height: clamp(340px, calc(100dvh - 15rem), 72dvh);
+        height: auto;
+        min-height: clamp(320px, calc(100dvh - 14rem), 78dvh);
         max-height: none;
-        contain: size;
         overflow-y: auto;
         overflow-x: hidden;
         overscroll-behavior: contain;
+        box-sizing: border-box;
       }
       .ag-scroll-more-cue {
         position: relative;
@@ -5211,7 +5281,7 @@
     }, { passive: true });
   }
 
-  window.__agiloEditorConfidenceVersion = '1.09.37-visible-scrollbar-rail-fit';
+  window.__agiloEditorConfidenceVersion = '1.09.38-editor-fill-height';
 
   const CORRECTION_POLL_MS = 5000;
   const CORRECTION_WAIT_MS = 30 * 60 * 1000;
