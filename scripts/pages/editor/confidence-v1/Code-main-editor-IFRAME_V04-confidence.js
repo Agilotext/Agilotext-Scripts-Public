@@ -308,6 +308,15 @@
     if (deltaY > 0) return (st + ch) < (sh - 1);
     return st > 1;
   }
+  function ag_hasMoreContentBelow(el, threshold) {
+    if (!el) return false;
+    const gap = Number.isFinite(Number(threshold)) ? Number(threshold) : 16;
+    const sh = Number(el.scrollHeight) || 0;
+    const ch = Number(el.clientHeight) || 0;
+    if (ch <= 0 || sh <= ch + gap) return false;
+    const st = Number(el.scrollTop) || 0;
+    return (st + ch) < (sh - gap);
+  }
   function ag_canScrollXInDirection(el, deltaX) {
     if (!el || !deltaX) return false;
     const sw = Number(el.scrollWidth) || 0;
@@ -398,7 +407,7 @@
     computePopoverPlace, anchorVisibleInPane,
     clampOffset, sliceTextAt, computeMidStart, hasSpeakerLabels,
     createFollowController,
-    ag_normalizeWheelDelta, ag_canScrollInDirection, ag_canScrollXInDirection,
+    ag_normalizeWheelDelta, ag_canScrollInDirection, ag_canScrollXInDirection, ag_hasMoreContentBelow,
     ag_isScrollbarPointerEvent, ag_findScrollableSubcontainer,
     ag_isEditableKeyboardTarget, ag_resolveKeyboardScrollDelta
   };
@@ -523,6 +532,84 @@
       const scrollport = ag_getActiveEditorScrollport(document);
       ag_scrollPaneByKeyboard(e, scrollport, hasModalOpen);
     });
+    ag_initScrollMoreCues();
+  }
+  function ag_refreshScrollMoreCues() {
+    document.querySelectorAll('.ag-scroll-more-cue').forEach((btn) => {
+      if (typeof btn.__agiloSyncCue === 'function') btn.__agiloSyncCue();
+    });
+  }
+  function ag_attachScrollMoreCue(scrollport, label) {
+    if (!scrollport || !scrollport.parentElement || scrollport.__agiloScrollCueBound) return;
+    scrollport.__agiloScrollCueBound = true;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ag-scroll-more-cue';
+    btn.hidden = true;
+    btn.setAttribute('aria-label', label);
+    btn.innerHTML =
+      '<svg class="ag-scroll-more-cue__ico" viewBox="0 0 18 18" aria-hidden="true">' +
+      '<polyline points="4.25 6.75 9 11.5 13.75 6.75" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '</svg>' +
+      '<span>' + label + '</span>';
+    const sync = () => {
+      const pane = scrollport.closest('.edtr-pane, .ag-panel');
+      if (pane && !isVisible(pane)) {
+        btn.hidden = true;
+        return;
+      }
+      btn.hidden = !ag_hasMoreContentBelow(scrollport, 16);
+    };
+    btn.__agiloSyncCue = sync;
+    btn.addEventListener('click', () => {
+      if (ag_isTranscriptScrollport(scrollport)) ag_disarmTranscriptFollowUser();
+      const step = Math.max(180, Math.round((scrollport.clientHeight || 600) * 0.7));
+      const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      try {
+        scrollport.scrollBy({ top: step, behavior: reduceMotion ? 'auto' : 'smooth' });
+      } catch {
+        scrollport.scrollTop += step;
+      }
+    });
+    scrollport.parentElement.insertBefore(btn, scrollport.nextSibling);
+    scrollport.addEventListener('scroll', sync, { passive: true });
+    try {
+      if (typeof ResizeObserver === 'function') {
+        const ro = new ResizeObserver(sync);
+        ro.observe(scrollport);
+      }
+      let syncTimer = 0;
+      const scheduleSync = () => {
+        if (syncTimer) return;
+        syncTimer = setTimeout(() => { syncTimer = 0; sync(); }, 16);
+      };
+      const mo = new MutationObserver(scheduleSync);
+      mo.observe(scrollport, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+      const pane = scrollport.closest('.edtr-pane, .ag-panel');
+      if (pane) {
+        const pmo = new MutationObserver(() => { sync(); setTimeout(sync, 160); });
+        pmo.observe(pane, { attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
+      }
+    } catch { /* ignore */ }
+    window.addEventListener('resize', sync, { passive: true });
+    requestAnimationFrame(sync);
+    setTimeout(sync, 250);
+  }
+  function ag_initScrollMoreCues() {
+    const mount = () => {
+      const te = pickTranscriptEl();
+      const se = pickSummaryEl();
+      if (te) ag_attachScrollMoreCue(te, 'Suite de la transcription');
+      if (se) ag_attachScrollMoreCue(se, 'Suite du compte rendu');
+      return !!(te && se);
+    };
+    if (!mount()) {
+      let tries = 0;
+      const timer = setInterval(() => {
+        tries++;
+        if (mount() || tries > 30) clearInterval(timer);
+      }, 300);
+    }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ag_bindEditorScrollNavigation);
   else ag_bindEditorScrollNavigation();
@@ -1132,6 +1219,7 @@
               const nextH = Math.max(measured + 24, summarySvhFloorPx);
               ifr.style.height = nextH + 'px';
               ifr.style.minHeight = summarySvhFloorPx + 'px';
+              ag_refreshScrollMoreCues();
             } catch (e) {
               console.warn('[Editor] Erreur ajustement hauteur iframe:', e);
             }
@@ -4682,6 +4770,7 @@
       #pane-chat.is-active {
         display: flex;
         flex-direction: column;
+        flex: 1 1 0%;
         min-height: 0;
       }
       #pane-transcript.edtr-pane,
@@ -4691,12 +4780,15 @@
       }
       #transcriptEditor,
       #summaryEditor {
-        height: clamp(460px, calc(100dvh - 11rem), 84dvh);
-        max-height: calc(100dvh - 8rem);
-        min-height: 260px;
+        flex: 1 1 0%;
+        width: 100%;
+        height: 0;
+        min-height: clamp(540px, calc(100dvh - 10rem), 86dvh);
+        contain: size;
         overflow-y: auto;
         overflow-x: hidden;
         overscroll-behavior: contain;
+        border-bottom: 1px solid #e2e8f0;
       }
       #summaryEditor,
       #summaryEditor.ag-summary-readonly {
@@ -4704,10 +4796,45 @@
         overflow-y: auto;
       }
       #chatView {
-        max-height: clamp(320px, calc(100dvh - 15rem), 72dvh);
+        flex: 1 1 0%;
+        width: 100%;
+        height: 0;
+        min-height: clamp(340px, calc(100dvh - 15rem), 72dvh);
+        max-height: none;
+        contain: size;
         overflow-y: auto;
         overflow-x: hidden;
         overscroll-behavior: contain;
+      }
+      .ag-scroll-more-cue {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        width: 100%;
+        margin: 0;
+        padding: 7px 12px;
+        border: 0;
+        border-top: 1px solid #e2e8f0;
+        border-radius: 0 0 8px 8px;
+        background: linear-gradient(180deg, rgba(248, 250, 252, 0.92), #f1f5f9);
+        color: var(--agilo-primary, var(--color--blue, #174a96));
+        font: 600 12px/1.25 system-ui, -apple-system, Segoe UI, Roboto, Arial;
+        cursor: pointer;
+        flex: 0 0 auto;
+        transition: background 0.15s ease;
+      }
+      .ag-scroll-more-cue:hover {
+        background: #e6eef9;
+      }
+      .ag-scroll-more-cue[hidden] {
+        display: none !important;
+      }
+      .ag-scroll-more-cue__ico {
+        width: 14px;
+        height: 14px;
+        flex: 0 0 14px;
       }
       #transcriptEditor::-webkit-scrollbar,
       #summaryEditor::-webkit-scrollbar,
@@ -4753,15 +4880,26 @@
         }
       }
       @media (max-width: 767px) {
+        #pane-transcript.is-active,
+        #pane-summary.is-active,
+        #pane-chat.is-active {
+          flex: 0 0 auto;
+        }
         #transcriptEditor,
         #summaryEditor {
+          flex: 0 0 auto;
+          contain: none;
           height: auto;
           max-height: 75dvh;
           min-height: 220px;
           -webkit-overflow-scrolling: touch;
         }
         #chatView {
+          flex: 0 0 auto;
+          contain: none;
+          height: auto;
           max-height: 60dvh;
+          min-height: 220px;
           -webkit-overflow-scrolling: touch;
         }
         #transcriptEditor::-webkit-scrollbar,
@@ -5073,7 +5211,7 @@
     }, { passive: true });
   }
 
-  window.__agiloEditorConfidenceVersion = '1.09.36-visible-scrollbar';
+  window.__agiloEditorConfidenceVersion = '1.09.37-visible-scrollbar-rail-fit';
 
   const CORRECTION_POLL_MS = 5000;
   const CORRECTION_WAIT_MS = 30 * 60 * 1000;

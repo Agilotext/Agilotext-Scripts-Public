@@ -32,16 +32,17 @@ const api = new Function(
   extractFunction('ag_normalizeWheelDelta') + '\n' +
   extractFunction('ag_canScrollInDirection') + '\n' +
   extractFunction('ag_canScrollXInDirection') + '\n' +
+  extractFunction('ag_hasMoreContentBelow') + '\n' +
   extractFunction('ag_isScrollbarPointerEvent') + '\n' +
   extractFunction('ag_findScrollableSubcontainer') + '\n' +
   extractFunction('ag_isEditableKeyboardTarget') + '\n' +
   extractFunction('ag_resolveKeyboardScrollDelta') + '\n' +
-  'return { createFollowController, ag_normalizeWheelDelta, ag_canScrollInDirection, ag_canScrollXInDirection, ag_isScrollbarPointerEvent, ag_findScrollableSubcontainer, ag_isEditableKeyboardTarget, ag_resolveKeyboardScrollDelta };'
+  'return { createFollowController, ag_normalizeWheelDelta, ag_canScrollInDirection, ag_canScrollXInDirection, ag_hasMoreContentBelow, ag_isScrollbarPointerEvent, ag_findScrollableSubcontainer, ag_isEditableKeyboardTarget, ag_resolveKeyboardScrollDelta };'
 )();
 
-test('syntaxe valide et version 1.09.36-visible-scrollbar', () => {
+test('syntaxe valide et version 1.09.37-visible-scrollbar-rail-fit', () => {
   assert.doesNotThrow(() => new Function(src));
-  assert.equal(src.includes("window.__agiloEditorConfidenceVersion = '1.09.36-visible-scrollbar'"), true);
+  assert.equal(src.includes("window.__agiloEditorConfidenceVersion = '1.09.37-visible-scrollbar-rail-fit'"), true);
 });
 
 test('CSS : barre classique 12px ciblée sur les trois scrollports, sans toucher .ed-body ni * ni #rail-list', () => {
@@ -209,9 +210,18 @@ test('clavier PageDown / PageUp / Espace : défile hors champ, bloqué en éditi
   assert.equal(api.ag_resolveKeyboardScrollDelta({ key: ' ', code: 'Space', metaKey: true }, 700, plainDiv, false), 0);
 });
 
-test('iframe compte rendu et bindFollowPause câblés', () => {
+test('ag_hasMoreContentBelow détecte la suite du document et disparaît en bas ou sur texte court', () => {
+  assert.equal(api.ag_hasMoreContentBelow({ scrollHeight: 3000, clientHeight: 1100, scrollTop: 0 }, 16), true);
+  assert.equal(api.ag_hasMoreContentBelow({ scrollHeight: 3000, clientHeight: 1100, scrollTop: 1890 }, 16), false);
+  assert.equal(api.ag_hasMoreContentBelow({ scrollHeight: 800, clientHeight: 1100, scrollTop: 0 }, 16), false);
+});
+
+test('iframe compte rendu, barre suite et bindFollowPause câblés', () => {
   assert.equal(src.includes('idoc.__agiloSummaryScrollBridgeBound'), true);
   assert.equal(src.includes('ifr.__agiloSummaryFitObserver'), true);
   assert.equal(src.includes('ag_isScrollbarPointerEvent(e, sc)'), true);
   assert.equal(src.includes("container.addEventListener('scrollend'"), true);
+  assert.equal(src.includes('ag-scroll-more-cue'), true);
+  assert.equal(src.includes('Suite de la transcription'), true);
+  assert.equal(src.includes('Suite du compte rendu'), true);
 });
