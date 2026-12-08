@@ -324,7 +324,15 @@
     } catch { /* ignore */ }
     return 16;
   }
+  function ag_releaseChatViewHeight() {
+    const chat = byId('chatView');
+    if (!chat || !chat.style) return;
+    chat.style.removeProperty('height');
+    chat.style.removeProperty('min-height');
+    chat.style.removeProperty('max-height');
+  }
   function ag_fitEditorScrollportsHeight() {
+    ag_releaseChatViewHeight();
     const winH = Number(window.innerHeight) || 0;
     const rem = ag_rootRemPx();
     if (winH < 20 * rem) return;
@@ -332,8 +340,7 @@
     const floorMin = Math.round(30 * rem);
     const targets = [
       pickTranscriptEl(),
-      pickSummaryEl(),
-      byId('chatView')
+      pickSummaryEl()
     ].filter(Boolean);
     targets.forEach((el) => {
       const pane = el.closest('.edtr-pane, .ag-panel');
@@ -4940,11 +4947,11 @@
         overflow-y: auto;
       }
       #chatView {
-        flex: 1 1 auto;
+        flex: 0 1 auto;
         width: 100%;
         height: auto;
-        min-height: clamp(20rem, calc(100dvh - 14rem), 78dvh);
-        max-height: none;
+        min-height: 0;
+        max-height: clamp(20rem, calc(100dvh - 15rem), 72dvh);
         overflow-y: auto;
         overflow-x: hidden;
         overscroll-behavior: contain;
@@ -5045,11 +5052,11 @@
           -webkit-overflow-scrolling: touch;
         }
         #chatView {
-          flex: 0 0 auto;
+          flex: 0 1 auto;
           contain: none;
           height: auto;
+          min-height: 0;
           max-height: 60dvh;
-          min-height: 13.75rem;
           -webkit-overflow-scrolling: touch;
         }
         #transcriptEditor::-webkit-scrollbar,
@@ -5361,7 +5368,7 @@
     }, { passive: true });
   }
 
-  window.__agiloEditorConfidenceVersion = '1.09.39-suite-audio';
+  window.__agiloEditorConfidenceVersion = '1.09.40-assistant-compose';
 
   const CORRECTION_POLL_MS = 5000;
   const CORRECTION_WAIT_MS = 30 * 60 * 1000;

@@ -41,9 +41,9 @@ const api = new Function(
   'return { createFollowController, ag_normalizeWheelDelta, ag_canScrollInDirection, ag_canScrollXInDirection, ag_hasMoreContentBelow, ag_isScrollbarPointerEvent, ag_findScrollableSubcontainer, ag_isEditableKeyboardTarget, ag_resolveKeyboardScrollDelta, ag_shouldResumeHiddenAudio };'
 )();
 
-test('syntaxe valide et version 1.09.39-suite-audio', () => {
+test('syntaxe valide et version 1.09.40-assistant-compose', () => {
   assert.doesNotThrow(() => new Function(src));
-  assert.equal(src.includes("window.__agiloEditorConfidenceVersion = '1.09.39-suite-audio'"), true);
+  assert.equal(src.includes("window.__agiloEditorConfidenceVersion = '1.09.40-assistant-compose'"), true);
 });
 
 test('CSS : barre classique 12px ciblée sur les trois scrollports, sans toucher .ed-body ni * ni #rail-list', () => {
@@ -229,7 +229,12 @@ test('iframe compte rendu, barre suite et bindFollowPause câblés', () => {
   assert.equal(src.includes('ag_bindEditorHeightFit()'), true);
   assert.equal(src.includes('right: 1.375rem'), true);
   assert.equal(src.includes('min-height: clamp(30rem, calc(100dvh - 9rem), 92dvh)'), true);
+  assert.equal(src.includes('max-height: clamp(20rem, calc(100dvh - 15rem), 72dvh)'), true);
+  assert.equal(src.includes('min-height: clamp(20rem, calc(100dvh - 14rem), 78dvh)'), false);
   assert.equal(src.includes('max-width: 48rem'), true);
+  const fitSrc = extractFunction('ag_fitEditorScrollportsHeight');
+  assert.equal(fitSrc.includes("byId('chatView')"), false);
+  assert.equal(fitSrc.includes('ag_releaseChatViewHeight()'), true);
   assert.equal(src.includes('function ag_shouldResumeHiddenAudio('), true);
   assert.equal(src.includes('function ag_bindAudioKeepPlaying('), true);
 });
