@@ -1,0 +1,61 @@
+.agilo-org-entry[hidden], .agilo-org-modal [hidden] { display: none; }
+#billing #equipe[hidden] { display: none; }
+.agilo-org-entry .profile-container { display: grid; gap: .85rem; }
+.agilo-org-entry .profile-container .w-button { justify-self: start; }
+
+.agilo-org-modal {
+  box-sizing: border-box;
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  margin: 0;
+  border-radius: 0;
+  color: inherit;
+  background: #fff;
+  overflow: hidden;
+}
+
+.agilo-org-modal[open] { display: flex; flex-direction: column; }
+.agilo-org-modal::backdrop { background: rgba(15, 48, 102, .42); }
+.agilo-org-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: max(.75rem, env(safe-area-inset-top)) max(32px, env(safe-area-inset-right)) .75rem max(32px, env(safe-area-inset-left));
+  border-bottom: 1px solid #d7e1ee;
+}
+
+.agilo-org-modal-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem 1rem; min-width: 0; }
+.agilo-org-modal-logo { width: clamp(4.5rem, 14vw, 8rem); height: auto; display: block; }
+.agilo-org-modal-header h2 { margin: 0; font-size: clamp(1rem, 2vw, 1.35rem); }
+.agilo-org-close {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  min-height: 44px;
+  flex-shrink: 0;
+  padding: .45rem .75rem;
+  border: 1px solid var(--color--blue, #174a96);
+  border-radius: .5rem;
+  background: #fff;
+  color: var(--color--blue, #174a96);
+}
+
+.agilo-org-modal-status { padding: 1rem 1.25rem; }
+.agilo-org-modal-frame { display: block; width: 100%; flex: 1; min-height: 0; border: 0; }
+
+.agilo-org-close svg { width: 18px; height: 18px; }
+
+@media (max-width: 1100px) {
+  .agilo-org-modal-header { padding-inline: 24px; }
+}
+
+@media (max-width: 767px) {
+  .agilo-org-modal { width: 100%; height: 100dvh; margin: 0; border-radius: 0; }
+  .agilo-org-modal-header { padding-inline: max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-left)); }
+  .agilo-org-entry .profile-container .w-button { justify-self: stretch; text-align: center; }
+}
